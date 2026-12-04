@@ -979,37 +979,32 @@ export default function FullscreenStudioPage({
     }
 
     // Bake watermark onto exported PNG:
-    // - Public (NO Client Token): BIG transparent Bubu Balloon logo covering the canvas (anti-vendor!)
+    // - Public (NO Client Token): Subtle clean diagonal repeating "Bubu Balloon Decoration" text pattern
     // - Approved Client (ACC ✓): Small crisp solid Bubu Balloon logo neatly in the bottom-right corner
-    await new Promise<void>((resolve) => {
-      const logoImg = new Image()
-      logoImg.crossOrigin = 'anonymous'
-      logoImg.onload = () => {
-        if (!isClientUnlocked) {
-          // 1. Giant center transparent logo covering the design
-          ctx.save()
-          ctx.globalAlpha = 0.28
-          const bigSize = 680
-          ctx.drawImage(logoImg, (exportW - bigSize) / 2, (exportH - bigSize) / 2, bigSize, bigSize)
+    if (!isClientUnlocked) {
+      const wmText = `${config.brand.name} ${config.brand.subtitle}`.trim() || 'Bubu Balloon Decoration'
+      ctx.save()
+      ctx.translate(exportW / 2, exportH / 2)
+      ctx.rotate((-36 * Math.PI) / 180)
+      ctx.font = '600 24px Plus Jakarta Sans, sans-serif'
+      ctx.fillStyle = 'rgba(22, 42, 76, 0.15)'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
 
-          // 2. Diagonal corner transparent logos so cropping cannot remove watermark
-          ctx.globalAlpha = 0.16
-          const cornerSize = 310
-          ctx.drawImage(logoImg, 60, 50, cornerSize, cornerSize)
-          ctx.drawImage(logoImg, exportW - cornerSize - 60, exportH - cornerSize - 50, cornerSize, cornerSize)
-          ctx.drawImage(logoImg, exportW - cornerSize - 60, 50, cornerSize, cornerSize)
-          ctx.drawImage(logoImg, 60, exportH - cornerSize - 50, cornerSize, cornerSize)
-
-          // 3. Subtle diagonal brand band
-          ctx.translate(exportW / 2, exportH / 2)
-          ctx.rotate(-0.32)
-          ctx.globalAlpha = 0.22
-          ctx.fillStyle = '#162A4C'
-          ctx.font = '800 54px Plus Jakarta Sans, sans-serif'
-          ctx.textAlign = 'center'
-          ctx.fillText(`${config.brand.name.toUpperCase()} • PREVIEW ONLY`, 0, 18)
-          ctx.restore()
-        } else {
+      const stepX = 360
+      const stepY = 125
+      for (let row = -10; row <= 10; row++) {
+        const offsetX = row % 2 === 0 ? 0 : stepX / 2
+        for (let col = -5; col <= 5; col++) {
+          ctx.fillText(wmText, col * stepX + offsetX, row * stepY)
+        }
+      }
+      ctx.restore()
+    } else {
+      await new Promise<void>((resolve) => {
+        const logoImg = new Image()
+        logoImg.crossOrigin = 'anonymous'
+        logoImg.onload = () => {
           // Clean small solid logo badge at bottom-right (does NOT cover the design!)
           const badgeW = 248
           const badgeH = 64
@@ -1040,12 +1035,12 @@ export default function FullscreenStudioPage({
           ctx.font = '700 13px Plus Jakarta Sans, sans-serif'
           ctx.fillText('Official 2D Concept', bx + 66, by + 48)
           ctx.restore()
+          resolve()
         }
-        resolve()
-      }
-      logoImg.onerror = () => resolve()
-      logoImg.src = '/logo.png'
-    })
+        logoImg.onerror = () => resolve()
+        logoImg.src = '/logo.png'
+      })
+    }
 
     const link = document.createElement('a')
     link.download = isClientUnlocked ? 'bubu-balloon-desain-2d.png' : 'bubu-balloon-preview-watermark.png'
@@ -1878,42 +1873,64 @@ export default function FullscreenStudioPage({
                 )
               })}
 
-              {/* ANTI-VENDOR WATERMARK OVERLAY (100% pointer-events-none -> NEVER blocks editing!) */}
+              {/* ANTI-VENDOR DIAGONAL TEXT WATERMARK (Clean, subtle, 100% pointer-events-none!) */}
               {!isClientUnlocked ? (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none select-none absolute inset-0 z-25 overflow-hidden flex items-center justify-center"
+                  className="pointer-events-none select-none absolute inset-0 z-25 overflow-hidden"
                 >
-                  {/* 4 subtle corner transparent logos */}
-                  <img
-                    src="/logo.png"
-                    alt=""
-                    className="absolute top-3 left-3 w-[18%] opacity-[0.16] rounded-full object-contain"
-                  />
-                  <img
-                    src="/logo.png"
-                    alt=""
-                    className="absolute top-3 right-3 w-[18%] opacity-[0.16] rounded-full object-contain"
-                  />
-                  <img
-                    src="/logo.png"
-                    alt=""
-                    className="absolute bottom-3 left-3 w-[18%] opacity-[0.16] rounded-full object-contain"
-                  />
-                  <img
-                    src="/logo.png"
-                    alt=""
-                    className="absolute bottom-3 right-3 w-[18%] opacity-[0.16] rounded-full object-contain"
-                  />
-                  {/* Large center transparent Bubu Balloon logo covering editor */}
-                  <img
-                    src="/logo.png"
-                    alt=""
-                    className="w-[46%] max-w-[340px] opacity-[0.26] rounded-full object-contain"
-                  />
-                  <span className="absolute -rotate-[18deg] text-sm sm:text-2xl font-extrabold tracking-[0.22em] text-[#162A4C]/25 uppercase whitespace-nowrap">
-                    {config.brand.name} • PREVIEW ONLY
-                  </span>
+                  <svg className="w-full h-full" xmlns="http://www.w3.org/2000/svg">
+                    <defs>
+                      <pattern
+                        id="bubu-diagonal-wm"
+                        width="230"
+                        height="115"
+                        patternUnits="userSpaceOnUse"
+                        patternTransform="rotate(-36)"
+                      >
+                        <text
+                          x="115"
+                          y="45"
+                          textAnchor="middle"
+                          fill="#162A4C"
+                          fillOpacity="0.13"
+                          fontSize="13"
+                          fontWeight="600"
+                          fontFamily="Plus Jakarta Sans, sans-serif"
+                          letterSpacing="0.04em"
+                        >
+                          {config.brand.name} {config.brand.subtitle}
+                        </text>
+                        <text
+                          x="0"
+                          y="102"
+                          textAnchor="middle"
+                          fill="#162A4C"
+                          fillOpacity="0.13"
+                          fontSize="13"
+                          fontWeight="600"
+                          fontFamily="Plus Jakarta Sans, sans-serif"
+                          letterSpacing="0.04em"
+                        >
+                          {config.brand.name} {config.brand.subtitle}
+                        </text>
+                        <text
+                          x="230"
+                          y="102"
+                          textAnchor="middle"
+                          fill="#162A4C"
+                          fillOpacity="0.13"
+                          fontSize="13"
+                          fontWeight="600"
+                          fontFamily="Plus Jakarta Sans, sans-serif"
+                          letterSpacing="0.04em"
+                        >
+                          {config.brand.name} {config.brand.subtitle}
+                        </text>
+                      </pattern>
+                    </defs>
+                    <rect width="100%" height="100%" fill="url(#bubu-diagonal-wm)" />
+                  </svg>
                 </div>
               ) : (
                 /* Approved Client ACC ✓ -> Small crisp SOLID logo at bottom-right (does NOT cover design!) */
