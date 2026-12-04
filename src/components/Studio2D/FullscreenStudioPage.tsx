@@ -120,6 +120,7 @@ const STUDIO_COLOR_THEMES: StudioColorTheme[] = [
 
 const STUDIO_SETTINGS_KEY = 'bubu-studio-2d-settings-v2'
 const STUDIO_DRAFTS_KEY = 'bubu-studio-2d-drafts-v1'
+const CLIENT_TOKEN_STORAGE_KEY = 'bubu-studio-client-token-v1'
 
 interface StudioCustomSettings {
   hiddenTypes: StickerType[]
@@ -156,13 +157,16 @@ export default function FullscreenStudioPage({
 }: FullscreenStudioPageProps) {
   const {
     config,
+    updateConfig,
     buildWhatsAppUrl,
     isAdmin,
     adminUser,
     adminRepo,
     loginAdmin,
     logoutAdmin,
+    publishToGithub,
     saveModelAndPublish,
+    verifyClientToken,
     isPublishing,
   } = useSiteConfig()
 
@@ -171,6 +175,27 @@ export default function FullscreenStudioPage({
   const [verifyingToken, setVerifyingToken] = useState(false)
   const [tokenError, setTokenError] = useState<string | null>(null)
   const [pkgPublishMsg, setPkgPublishMsg] = useState<string | null>(null)
+
+  // Client Access Token (Anti-Vendor Watermark Protection)
+  const [savedClientToken, setSavedClientToken] = useState<string>(() => {
+    try {
+      return localStorage.getItem(CLIENT_TOKEN_STORAGE_KEY) || ''
+    } catch {
+      return ''
+    }
+  })
+  const [clientTokenModalOpen, setClientTokenModalOpen] = useState(false)
+  const [clientNameInput, setClientNameInput] = useState('')
+  const [clientCodeInput, setClientCodeInput] = useState('')
+  const [verifyingClientCode, setVerifyingClientCode] = useState(false)
+  const [clientCodeError, setClientCodeError] = useState<string | null>(null)
+  const [copiedTokenCode, setCopiedTokenCode] = useState<string | null>(null)
+
+  const activeClientTokens = config.clientTokens ?? ['BUBU-VIP']
+  const isTokenValid =
+    Boolean(savedClientToken) &&
+    activeClientTokens.some((t) => t.trim().toUpperCase() === savedClientToken.trim().toUpperCase())
+  const isClientUnlocked = isAdmin || isTokenValid
 
   const existingModel = initialModelId
     ? config.models.find((m) => m.id === initialModelId)
@@ -207,7 +232,7 @@ export default function FullscreenStudioPage({
   const [snapGuide, setSnapGuide] = useState<{ x: boolean; y: boolean }>({ x: false, y: false })
   const [toast, setToast] = useState<string | null>(null)
   const [studioSettingsOpen, setStudioSettingsOpen] = useState(false)
-  const [studioSettingsTab, setStudioSettingsTab] = useState<'elemen' | 'template' | 'latar'>('elemen')
+  const [studioSettingsTab, setStudioSettingsTab] = useState<'elemen' | 'template' | 'latar' | 'token'>('elemen')
   const [mobileSheet, setMobileSheet] = useState<SidebarTab | null>(null)
 
   // Save as Homepage Package modal state
@@ -393,6 +418,99 @@ export default function FullscreenStudioPage({
   useEffect(() => {
     document.title = `Studio 2D Fullscreen — ${config.brand.name}`
   }, [config.brand.name])
+
+  // Support 1-click magic unlock link (?studio=1&token=BUBU-XXXX) sent by Admin on WhatsApp
+  useEffect(() => {
+    const urlToken = new URLSearchParams(window.location.search).get('token')?.trim().toUpperCase()
+    if (!urlToken) return
+    verifyClientToken(urlToken).then((ok) => {
+      if (ok) {
+        setSavedClientToken(urlToken)
+        try {
+          localStorage.setItem(CLIENT_TOKEN_STORAGE_KEY, urlToken)
+        } catch {
+          // ignore
+        }
+        showToast('Token Client aktif! Watermark besar dihilangkan ✨')
+      }
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const handleActivateClientToken = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setClientCodeError(null)
+    const clean = clientCodeInput.trim().toUpperCase()
+    if (!clean) {
+      setClientCodeError('Masukkan kode token dari Admin Bubu Balloon.')
+      return
+    }
+    setVerifyingClientCode(true)
+    const ok = await verifyClientToken(clean)
+    setVerifyingClientCode(false)
+    if (ok) {
+      setSavedClientToken(clean)
+      try {
+        localStorage.setItem(CLIENT_TOKEN_STORAGE_KEY, clean)
+      } catch {
+        // ignore
+      }
+      setClientCodeInput('')
+      setClientTokenModalOpen(false)
+      showToast('Token Client ACC! Watermark transparan dihilangkan ✨')
+    } else {
+      setClientCodeError('Kode token tidak valid atau sudah dinonaktifkan Admin.')
+    }
+  }
+
+  const handleCreateClientToken = async () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+    let rand = ''
+    for (let i = 0; i < 4; i++) rand += chars[Math.floor(Math.random() * chars.length)]
+    const newCode = `BUBU-${rand}`
+    const nextTokens = [newCode, ...activeClientTokens.filter((t) => t !== newCode)]
+    const nextConfig = { ...config, clientTokens: nextTokens }
+    updateConfig(() => nextConfig)
+    if (isAdmin) {
+      const res = await publishToGithub(nextConfig)
+      showToast(
+        res.ok
+          ? `Token ${newCode} aktif & langsung bisa dipakai client!`
+          : `Token ${newCode} dibuat lokal (klik Publish di Gear).`
+      )
+    }
+  }
+
+  const handleRemoveClientToken = async (code: string) => {
+    const nextTokens = activeClientTokens.filter((t) => t !== code)
+    const nextConfig = { ...config, clientTokens: nextTokens }
+    updateConfig(() => nextConfig)
+    if (isAdmin) {
+      await publishToGithub(nextConfig)
+      showToast(`Token ${code} dinonaktifkan!`)
+    }
+  }
+
+  const handleCopyTokenReply = async (code: string) => {
+    const link = `${window.location.origin}/?studio=1&token=${encodeURIComponent(code)}`
+    const replyText = [
+      `Halo Kak! ✨ Permintaan Token Client Studio 2D ${config.brand.name} sudah di-ACC ya!`,
+      ``,
+      `🔑 Kode Token: *${code}*`,
+      `🔗 Atau klik link langsung tanpa ketik:`,
+      link,
+      ``,
+      `Selamat mendesain konsep dekorasi impianmu! 🎈`,
+    ].join('\n')
+    try {
+      await navigator.clipboard.writeText(replyText)
+      setCopiedTokenCode(code)
+      setTimeout(() => setCopiedTokenCode(null), 2000)
+      showToast(`Balasan WA untuk ${code} disalin!`)
+    } catch {
+      // ignore
+    }
+  }
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -860,15 +978,84 @@ export default function FullscreenStudioPage({
       })
     }
 
-    ctx.fillStyle = 'rgba(22, 42, 76, 0.5)'
-    ctx.font = 'bold 24px Plus Jakarta Sans, sans-serif'
-    ctx.fillText(`${config.brand.name} • Studio 2D`, 40, exportH - 32)
+    // Bake watermark onto exported PNG:
+    // - Public (NO Client Token): BIG transparent Bubu Balloon logo covering the canvas (anti-vendor!)
+    // - Approved Client (ACC ✓): Small crisp solid Bubu Balloon logo neatly in the bottom-right corner
+    await new Promise<void>((resolve) => {
+      const logoImg = new Image()
+      logoImg.crossOrigin = 'anonymous'
+      logoImg.onload = () => {
+        if (!isClientUnlocked) {
+          // 1. Giant center transparent logo covering the design
+          ctx.save()
+          ctx.globalAlpha = 0.28
+          const bigSize = 680
+          ctx.drawImage(logoImg, (exportW - bigSize) / 2, (exportH - bigSize) / 2, bigSize, bigSize)
+
+          // 2. Diagonal corner transparent logos so cropping cannot remove watermark
+          ctx.globalAlpha = 0.16
+          const cornerSize = 310
+          ctx.drawImage(logoImg, 60, 50, cornerSize, cornerSize)
+          ctx.drawImage(logoImg, exportW - cornerSize - 60, exportH - cornerSize - 50, cornerSize, cornerSize)
+          ctx.drawImage(logoImg, exportW - cornerSize - 60, 50, cornerSize, cornerSize)
+          ctx.drawImage(logoImg, 60, exportH - cornerSize - 50, cornerSize, cornerSize)
+
+          // 3. Subtle diagonal brand band
+          ctx.translate(exportW / 2, exportH / 2)
+          ctx.rotate(-0.32)
+          ctx.globalAlpha = 0.22
+          ctx.fillStyle = '#162A4C'
+          ctx.font = '800 54px Plus Jakarta Sans, sans-serif'
+          ctx.textAlign = 'center'
+          ctx.fillText(`${config.brand.name.toUpperCase()} • PREVIEW ONLY`, 0, 18)
+          ctx.restore()
+        } else {
+          // Clean small solid logo badge at bottom-right (does NOT cover the design!)
+          const badgeW = 248
+          const badgeH = 64
+          const bx = exportW - badgeW - 28
+          const by = exportH - badgeH - 24
+          ctx.save()
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.96)'
+          ctx.beginPath()
+          ctx.roundRect(bx, by, badgeW, badgeH, 32)
+          ctx.fill()
+          ctx.strokeStyle = 'rgba(239, 170, 182, 0.85)'
+          ctx.lineWidth = 2
+          ctx.stroke()
+
+          // Circular clipped solid logo inside badge
+          ctx.save()
+          ctx.beginPath()
+          ctx.arc(bx + 34, by + badgeH / 2, 22, 0, Math.PI * 2)
+          ctx.clip()
+          ctx.drawImage(logoImg, bx + 12, by + badgeH / 2 - 22, 44, 44)
+          ctx.restore()
+
+          ctx.fillStyle = '#162A4C'
+          ctx.font = '800 20px Plus Jakarta Sans, sans-serif'
+          ctx.textAlign = 'left'
+          ctx.fillText(config.brand.name, bx + 66, by + 30)
+          ctx.fillStyle = '#D98395'
+          ctx.font = '700 13px Plus Jakarta Sans, sans-serif'
+          ctx.fillText('Official 2D Concept', bx + 66, by + 48)
+          ctx.restore()
+        }
+        resolve()
+      }
+      logoImg.onerror = () => resolve()
+      logoImg.src = '/logo.png'
+    })
 
     const link = document.createElement('a')
-    link.download = 'bubu-balloon-desain-2d.png'
+    link.download = isClientUnlocked ? 'bubu-balloon-desain-2d.png' : 'bubu-balloon-preview-watermark.png'
     link.href = canvas.toDataURL('image/png')
     link.click()
-    showToast('Gambar PNG berhasil diunduh! 📸')
+    showToast(
+      isClientUnlocked
+        ? 'Gambar PNG bersih berhasil diunduh! 📸'
+        : 'Gambar PNG preview (dengan watermark) diunduh! 📸'
+    )
   }
 
   const designSummaryWaUrl = () => {
@@ -1382,6 +1569,30 @@ export default function FullscreenStudioPage({
         )}
 
         <div className="flex items-center gap-1.5">
+          {/* Client Access Token Button (Anti-Vendor Protection) */}
+          <button
+            type="button"
+            onClick={() => setClientTokenModalOpen(true)}
+            title={isClientUnlocked ? 'Token Client Aktif (Watermark Bersih)' : 'Minta / Masukkan Token Client'}
+            className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-extrabold cursor-pointer transition-all ${
+              isClientUnlocked
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                : 'bg-[#FFF0F3] text-[#162A4C] border border-[#EFAAB6] hover:bg-[#FDEBED] shadow-2xs'
+            }`}
+          >
+            {isClientUnlocked ? (
+              <>
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span className="hidden sm:inline">Client ACC</span>
+              </>
+            ) : (
+              <>
+                <KeyRound className="w-3.5 h-3.5 text-[#D98395]" />
+                <span>Token Client</span>
+              </>
+            )}
+          </button>
+
           {createPackageMode && isAdmin && (
             <button
               type="button"
@@ -1666,6 +1877,65 @@ export default function FullscreenStudioPage({
                   </div>
                 )
               })}
+
+              {/* ANTI-VENDOR WATERMARK OVERLAY (100% pointer-events-none -> NEVER blocks editing!) */}
+              {!isClientUnlocked ? (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute inset-0 z-25 overflow-hidden flex items-center justify-center"
+                >
+                  {/* 4 subtle corner transparent logos */}
+                  <img
+                    src="/logo.png"
+                    alt=""
+                    className="absolute top-3 left-3 w-[18%] opacity-[0.16] rounded-full object-contain"
+                  />
+                  <img
+                    src="/logo.png"
+                    alt=""
+                    className="absolute top-3 right-3 w-[18%] opacity-[0.16] rounded-full object-contain"
+                  />
+                  <img
+                    src="/logo.png"
+                    alt=""
+                    className="absolute bottom-3 left-3 w-[18%] opacity-[0.16] rounded-full object-contain"
+                  />
+                  <img
+                    src="/logo.png"
+                    alt=""
+                    className="absolute bottom-3 right-3 w-[18%] opacity-[0.16] rounded-full object-contain"
+                  />
+                  {/* Large center transparent Bubu Balloon logo covering editor */}
+                  <img
+                    src="/logo.png"
+                    alt=""
+                    className="w-[46%] max-w-[340px] opacity-[0.26] rounded-full object-contain"
+                  />
+                  <span className="absolute -rotate-[18deg] text-sm sm:text-2xl font-extrabold tracking-[0.22em] text-[#162A4C]/25 uppercase whitespace-nowrap">
+                    {config.brand.name} • PREVIEW ONLY
+                  </span>
+                </div>
+              ) : (
+                /* Approved Client ACC ✓ -> Small crisp SOLID logo at bottom-right (does NOT cover design!) */
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute bottom-2.5 right-2.5 z-25 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-[#EFAAB6]/80 shadow-md"
+                >
+                  <img
+                    src="/logo.png"
+                    alt={config.brand.name}
+                    className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover"
+                  />
+                  <div className="leading-tight pr-1">
+                    <span className="block text-[9px] sm:text-[10px] font-extrabold text-[#162A4C]">
+                      {config.brand.name}
+                    </span>
+                    <span className="block text-[7px] sm:text-[8px] font-bold text-[#D98395]">
+                      Official 2D Concept
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1986,6 +2256,140 @@ export default function FullscreenStudioPage({
         </nav>
       )}
 
+      {/* Client Token Modal (Request WA ACC + Enter Token to Remove Large Watermark) */}
+      {clientTokenModalOpen && (
+        <div
+          onClick={() => setClientTokenModalOpen(false)}
+          className="fixed inset-0 z-[75] bg-[#162A4C]/45 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-white shadow-2xl border border-[#F2D5DC] overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-[#FFF9FA] border-b border-[#FDEBED] flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-2xl bg-[#FDEBED] flex items-center justify-center">
+                  <KeyRound className="w-4 h-4 text-[#162A4C]" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#162A4C]">Token Client Studio 2D</h2>
+                  <p className="text-[11px] text-[#162A4C]/60">
+                    Hilangkan watermark besar saat edit &amp; download PNG
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClientTokenModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-[#FDEBED] text-[#162A4C] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {isClientUnlocked ? (
+                <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 text-center space-y-2">
+                  <ShieldCheck className="w-9 h-9 text-emerald-600 mx-auto" />
+                  <h3 className="text-sm font-extrabold text-emerald-800">
+                    {isAdmin ? 'Mode Admin Aktif ✓' : 'Token Client Sudah ACC ✓'}
+                  </h3>
+                  <p className="text-xs text-emerald-700/85 leading-relaxed">
+                    Watermark transparan besar sudah dihilangkan dan diganti logo kecil solid di sudut kanan bawah.
+                  </p>
+                  {!isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSavedClientToken('')
+                        try {
+                          localStorage.removeItem(CLIENT_TOKEN_STORAGE_KEY)
+                        } catch {
+                          // ignore
+                        }
+                        showToast('Token Client dilepas.')
+                      }}
+                      className="mt-1 px-4 py-1.5 rounded-full bg-white border border-emerald-200 text-[11px] font-bold text-rose-500 hover:bg-rose-50 cursor-pointer"
+                    >
+                      Keluar dari Token Client
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {/* Step 1: Request ACC via WhatsApp */}
+                  <div className="rounded-2xl bg-[#FFF9FA] border border-[#F2D5DC] p-4 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <span className="w-5 h-5 rounded-full bg-[#162A4C] text-white text-[10px] font-extrabold flex items-center justify-center">
+                        1
+                      </span>
+                      <span className="text-xs font-extrabold text-[#162A4C]">
+                        Belum punya token? Minta ACC ke Admin
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={clientNameInput}
+                      onChange={(e) => setClientNameInput(e.target.value)}
+                      placeholder="Nama kamu (opsional)"
+                      className="w-full rounded-xl border border-[#EFAAB6]/60 bg-white px-3 py-2 text-xs font-bold text-[#162A4C] focus:outline-none focus:ring-2 focus:ring-[#EFAAB6]"
+                    />
+                    <a
+                      href={buildWhatsAppUrl(
+                        `Halo Kak admin ${config.brand.name} 🎈\nSaya ${clientNameInput.trim() || 'calon client'} sedang mendesain di Studio 2D website ${config.brand.name} dan ingin minta *ACC Token Client* supaya watermark transparan bisa dihilangkan.\nTerima kasih Kak! ✨`
+                      )}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full py-2.5 px-4 rounded-full bg-[#162A4C] hover:bg-[#243E6B] text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm transition-colors"
+                    >
+                      <Send className="w-3.5 h-3.5 text-[#F2B3BD]" />
+                      Minta ACC Token via WhatsApp
+                    </a>
+                  </div>
+
+                  {/* Step 2: Enter Approved Token */}
+                  <form onSubmit={handleActivateClientToken} className="space-y-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="w-5 h-5 rounded-full bg-[#D98395] text-white text-[10px] font-extrabold flex items-center justify-center">
+                        2
+                      </span>
+                      <span className="text-xs font-extrabold text-[#162A4C]">
+                        Sudah dapat kode dari Admin? Masukkan di sini
+                      </span>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={clientCodeInput}
+                        onChange={(e) => setClientCodeInput(e.target.value.toUpperCase())}
+                        placeholder="Contoh: BUBU-XXXX"
+                        className="flex-1 rounded-xl border border-[#EFAAB6] bg-[#FFF9FA] px-3.5 py-2 text-xs font-mono font-bold uppercase tracking-wider text-[#162A4C] focus:outline-none focus:ring-2 focus:ring-[#162A4C]/20"
+                      />
+                      <button
+                        type="submit"
+                        disabled={verifyingClientCode}
+                        className="px-4 py-2 rounded-xl bg-[#D98395] hover:bg-[#c56c80] disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer inline-flex items-center gap-1"
+                      >
+                        {verifyingClientCode ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          'Aktifkan'
+                        )}
+                      </button>
+                    </div>
+                    {clientCodeError && (
+                      <p className="text-[11px] font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-1.5">
+                        {clientCodeError}
+                      </p>
+                    )}
+                  </form>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top-Anchored Text / Name / Font Editor Modal (Always ABOVE iOS Keyboard — NEVER disappears!) */}
       {textModalOpen &&
         selectedEl &&
@@ -2191,11 +2595,12 @@ export default function FullscreenStudioPage({
                   </button>
                 </div>
 
-                <div className="px-4 py-2 border-b border-[#FDEBED] grid grid-cols-3 gap-1">
+                <div className="px-4 py-2 border-b border-[#FDEBED] grid grid-cols-4 gap-1">
                   {[
                     { id: 'elemen' as const, label: 'Elemen' },
                     { id: 'template' as const, label: 'Template' },
                     { id: 'latar' as const, label: 'Latar' },
+                    { id: 'token' as const, label: 'Token' },
                   ].map((t) => (
                     <button
                       key={t.id}
@@ -2213,6 +2618,65 @@ export default function FullscreenStudioPage({
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-4 space-y-2">
+                  {studioSettingsTab === 'token' && (
+                    <div className="space-y-3">
+                      <div className="rounded-2xl bg-[#FFF9FA] border border-[#F2D5DC] p-3.5 space-y-2">
+                        <p className="text-xs font-extrabold text-[#162A4C]">
+                          ACC Token Client (Anti-Vendor)
+                        </p>
+                        <p className="text-[11px] text-[#162A4C]/65 leading-relaxed">
+                          Klik tombol di bawah untuk membuat token baru dan otomatis publish ke GitHub, lalu salin balasan WA untuk dikirim ke client.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleCreateClientToken}
+                          disabled={isPublishing}
+                          className="w-full py-2.5 px-4 rounded-full bg-[#162A4C] hover:bg-[#243E6B] disabled:opacity-60 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          {isPublishing ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <KeyRound className="w-3.5 h-3.5 text-[#F2B3BD]" />
+                          )}
+                          + Buat Token Client Baru &amp; Publish
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#162A4C]/55">
+                          Token Aktif ({activeClientTokens.length})
+                        </span>
+                        {activeClientTokens.map((code) => (
+                          <div
+                            key={code}
+                            className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-[#F2D5DC]"
+                          >
+                            <span className="font-mono text-xs font-extrabold text-[#162A4C] tracking-wider">
+                              {code}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleCopyTokenReply(code)}
+                                className="px-2.5 py-1 rounded-lg bg-[#FDEBED] hover:bg-[#F7D3DA] text-[10px] font-extrabold text-[#162A4C] cursor-pointer"
+                              >
+                                {copiedTokenCode === code ? 'Tersalin ✓' : 'Copy Balasan WA'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveClientToken(code)}
+                                title="Nonaktifkan Token"
+                                className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {studioSettingsTab === 'elemen' &&
                     STICKER_DEFINITIONS.map((def) => {
                       const hidden = studioSettings.hiddenTypes.includes(def.type)

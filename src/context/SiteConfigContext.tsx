@@ -57,6 +57,7 @@ export interface SiteConfig {
   addons: string[]
   orderSteps: OrderStep[]
   portfolio: PortfolioItem[]
+  clientTokens?: string[]
 }
 
 export const DEFAULT_SITE_CONFIG: SiteConfig = {
@@ -192,6 +193,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
       palette: ['#FFFDFC', '#EFAAB6', '#DFBE8A'],
     },
   ],
+  clientTokens: ['BUBU-VIP'],
 }
 
 export const SITE_CONFIG_STORAGE_KEY = 'bubu-balloon-site-config-v3'
@@ -221,6 +223,7 @@ interface SiteConfigContextValue {
   saveModelAndPublish: (
     newModel: DesignModel
   ) => Promise<{ ok: boolean; totalModels: number; error?: string }>
+  verifyClientToken: (code: string) => Promise<boolean>
   syncFromGithub: () => Promise<boolean>
   isPublishing: boolean
 }
@@ -232,6 +235,10 @@ function mergeConfig(parsed: Partial<SiteConfig>): SiteConfig {
     ...DEFAULT_SITE_CONFIG,
     ...parsed,
     brand: { ...DEFAULT_SITE_CONFIG.brand, ...(parsed.brand ?? {}) },
+    clientTokens:
+      Array.isArray(parsed.clientTokens) && parsed.clientTokens.length > 0
+        ? parsed.clientTokens
+        : DEFAULT_SITE_CONFIG.clientTokens,
   }
 }
 
@@ -501,6 +508,30 @@ export function SiteConfigProvider({ children }: { children: React.ReactNode }) 
     return digits
   }
 
+  const verifyClientToken = async (rawCode: string): Promise<boolean> => {
+    const clean = rawCode.trim().toUpperCase()
+    if (!clean) return false
+
+    const matchesList = (list?: string[]) =>
+      Array.isArray(list) && list.some((t) => t.trim().toUpperCase() === clean)
+
+    if (matchesList(config.clientTokens)) return true
+
+    // Fetch live from GitHub API so tokens freshly approved by Admin work immediately!
+    try {
+      const repo = adminSession?.repo ?? DEFAULT_GITHUB_REPO
+      const live = await fetchLiveSiteConfig(repo, undefined, adminSession?.token)
+      if (live && live.brand) {
+        const merged = mergeConfig(live)
+        setConfig(merged)
+        return matchesList(merged.clientTokens)
+      }
+    } catch {
+      // ignore network error
+    }
+    return false
+  }
+
   const buildWhatsAppUrl = (message: string) => {
     const phone = normalizeWhatsAppNumber(config.brand.whatsappNumber)
     return `https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(message)}`
@@ -522,6 +553,7 @@ export function SiteConfigProvider({ children }: { children: React.ReactNode }) 
         logoutAdmin,
         publishToGithub,
         saveModelAndPublish,
+        verifyClientToken,
         syncFromGithub,
         isPublishing,
       }}
