@@ -191,7 +191,7 @@ export default function FullscreenStudioPage({
   const [clientCodeError, setClientCodeError] = useState<string | null>(null)
   const [copiedTokenCode, setCopiedTokenCode] = useState<string | null>(null)
 
-  const activeClientTokens = config.clientTokens ?? ['BUBU-VIP']
+  const activeClientTokens = Array.isArray(config.clientTokens) ? config.clientTokens : []
   const isTokenValid =
     Boolean(savedClientToken) &&
     activeClientTokens.some((t) => t.trim().toUpperCase() === savedClientToken.trim().toUpperCase())
@@ -419,6 +419,29 @@ export default function FullscreenStudioPage({
     document.title = `Studio 2D Fullscreen — ${config.brand.name}`
   }, [config.brand.name])
 
+  // Helper to immediately revoke token, clean URL ?token=, and auto-refresh client editor
+  const revokeAndAutoRefresh = () => {
+    setSavedClientToken('')
+    try {
+      localStorage.removeItem(CLIENT_TOKEN_STORAGE_KEY)
+    } catch {
+      // ignore
+    }
+    try {
+      const url = new URL(window.location.href)
+      if (url.searchParams.has('token')) {
+        url.searchParams.delete('token')
+        window.history.replaceState({}, '', url.toString())
+      }
+    } catch {
+      // ignore
+    }
+    showToast('Token Client sudah tidak aktif / dihapus Admin. Memuat ulang...')
+    window.setTimeout(() => {
+      window.location.reload()
+    }, 600)
+  }
+
   // Support 1-click magic unlock link (?studio=1&token=BUBU-XXXX) sent by Admin on WhatsApp
   useEffect(() => {
     const urlToken = new URLSearchParams(window.location.search).get('token')?.trim().toUpperCase()
@@ -431,11 +454,58 @@ export default function FullscreenStudioPage({
         } catch {
           // ignore
         }
-        showToast('Token Client aktif! Watermark besar dihilangkan ✨')
+        showToast('Token Client aktif! Watermark transparan dihilangkan ✨')
+      } else {
+        setSavedClientToken('')
+        try {
+          localStorage.removeItem(CLIENT_TOKEN_STORAGE_KEY)
+        } catch {
+          // ignore
+        }
+        try {
+          const url = new URL(window.location.href)
+          url.searchParams.delete('token')
+          window.history.replaceState({}, '', url.toString())
+        } catch {
+          // ignore
+        }
+        showToast('Token sudah tidak valid atau telah dihapus Admin.')
       }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Live heartbeat: if Admin deletes the client's token, auto-revoke & auto-refresh client's editor!
+  useEffect(() => {
+    if (isAdmin || !savedClientToken) return
+    let cancelled = false
+
+    const checkLiveToken = async () => {
+      const stillValid = await verifyClientToken(savedClientToken)
+      if (!cancelled && !stillValid) {
+        revokeAndAutoRefresh()
+      }
+    }
+
+    // Immediate check + periodic 15s check + check when client returns to tab
+    checkLiveToken()
+    const intervalId = window.setInterval(checkLiveToken, 15000)
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        checkLiveToken()
+      }
+    }
+    window.addEventListener('focus', onFocusOrVisible)
+    document.addEventListener('visibilitychange', onFocusOrVisible)
+
+    return () => {
+      cancelled = true
+      window.clearInterval(intervalId)
+      window.removeEventListener('focus', onFocusOrVisible)
+      document.removeEventListener('visibilitychange', onFocusOrVisible)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, savedClientToken])
 
   const handleActivateClientToken = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -486,8 +556,12 @@ export default function FullscreenStudioPage({
     const nextConfig = { ...config, clientTokens: nextTokens }
     updateConfig(() => nextConfig)
     if (isAdmin) {
-      await publishToGithub(nextConfig)
-      showToast(`Token ${code} dinonaktifkan!`)
+      const res = await publishToGithub(nextConfig)
+      showToast(
+        res.ok
+          ? `Token ${code} dihapus & langsung dinonaktifkan di layar client!`
+          : `Token ${code} dihapus lokal (gagal publish ke GitHub).`
+      )
     }
   }
 
@@ -881,6 +955,17 @@ export default function FullscreenStudioPage({
     const stage = stageRef.current
     if (!stage) return
 
+    // Live check right before download so a deleted token can NEVER export a clean PNG!
+    let unlockedForExport = isAdmin
+    if (!isAdmin && savedClientToken) {
+      const stillValid = await verifyClientToken(savedClientToken)
+      if (!stillValid) {
+        revokeAndAutoRefresh()
+        return
+      }
+      unlockedForExport = true
+    }
+
     const exportW = 1600
     const exportH = 1000
     const canvas = document.createElement('canvas')
@@ -981,7 +1066,7 @@ export default function FullscreenStudioPage({
     // Bake watermark onto exported PNG:
     // - Public (NO Client Token): Subtle clean diagonal repeating "Bubu Balloon Decoration" text pattern
     // - Approved Client (ACC ✓): Small crisp solid Bubu Balloon logo neatly in the bottom-right corner
-    if (!isClientUnlocked) {
+    if (!unlockedForExport) {
       const wmText = `${config.brand.name} ${config.brand.subtitle}`.trim() || 'Bubu Balloon Decoration'
       ctx.save()
       ctx.translate(exportW / 2, exportH / 2)
@@ -1043,11 +1128,11 @@ export default function FullscreenStudioPage({
     }
 
     const link = document.createElement('a')
-    link.download = isClientUnlocked ? 'bubu-balloon-desain-2d.png' : 'bubu-balloon-preview-watermark.png'
+    link.download = unlockedForExport ? 'bubu-balloon-desain-2d.png' : 'bubu-balloon-preview-watermark.png'
     link.href = canvas.toDataURL('image/png')
     link.click()
     showToast(
-      isClientUnlocked
+      unlockedForExport
         ? 'Gambar PNG bersih berhasil diunduh! 📸'
         : 'Gambar PNG preview (dengan watermark) diunduh! 📸'
     )

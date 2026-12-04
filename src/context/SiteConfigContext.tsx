@@ -235,10 +235,9 @@ function mergeConfig(parsed: Partial<SiteConfig>): SiteConfig {
     ...DEFAULT_SITE_CONFIG,
     ...parsed,
     brand: { ...DEFAULT_SITE_CONFIG.brand, ...(parsed.brand ?? {}) },
-    clientTokens:
-      Array.isArray(parsed.clientTokens) && parsed.clientTokens.length > 0
-        ? parsed.clientTokens
-        : DEFAULT_SITE_CONFIG.clientTokens,
+    clientTokens: Array.isArray(parsed.clientTokens)
+      ? parsed.clientTokens
+      : DEFAULT_SITE_CONFIG.clientTokens,
   }
 }
 
@@ -515,9 +514,7 @@ export function SiteConfigProvider({ children }: { children: React.ReactNode }) 
     const matchesList = (list?: string[]) =>
       Array.isArray(list) && list.some((t) => t.trim().toUpperCase() === clean)
 
-    if (matchesList(config.clientTokens)) return true
-
-    // Fetch live from GitHub API so tokens freshly approved by Admin work immediately!
+    // ALWAYS verify against live GitHub API first so revoked/deleted tokens fail immediately!
     try {
       const repo = adminSession?.repo ?? DEFAULT_GITHUB_REPO
       const live = await fetchLiveSiteConfig(repo, undefined, adminSession?.token)
@@ -527,9 +524,10 @@ export function SiteConfigProvider({ children }: { children: React.ReactNode }) 
         return matchesList(merged.clientTokens)
       }
     } catch {
-      // ignore network error
+      // Fall back to local cache only if offline
     }
-    return false
+
+    return matchesList(config.clientTokens)
   }
 
   const buildWhatsAppUrl = (message: string) => {
