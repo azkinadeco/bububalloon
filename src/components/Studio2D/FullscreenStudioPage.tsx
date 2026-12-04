@@ -200,15 +200,24 @@ export default function FullscreenStudioPage({
   const existingModel = initialModelId
     ? config.models.find((m) => m.id === initialModelId)
     : undefined
-  const initialPreset =
-    STUDIO_PRESETS.find((p) => p.id === initialPresetId) ?? STUDIO_PRESETS[0]
+  const explicitPreset = initialPresetId
+    ? STUDIO_PRESETS.find((p) => p.id === initialPresetId)
+    : undefined
+  const fallbackPreset = STUDIO_PRESETS[0]
 
-  const startElements = existingModel?.customStudioElements?.length
+  // Start completely empty when opening Studio 2D fresh,
+  // while still loading the exact model/template if opened from a Homepage package or Portfolio!
+  const startElements: CanvasElement[] = existingModel?.customStudioElements?.length
     ? existingModel.customStudioElements
-    : createPackageMode
-      ? []
-      : initialPreset.elements
-  const startBgId = existingModel?.customStudioBgId || initialPreset.backgroundId
+    : existingModel
+      ? (STUDIO_PRESETS.find((p) => p.id === existingModel.studioPresetId)?.elements ?? [])
+      : explicitPreset && !createPackageMode
+        ? explicitPreset.elements
+        : []
+  const startBgId =
+    existingModel?.customStudioBgId ||
+    explicitPreset?.backgroundId ||
+    fallbackPreset.backgroundId
 
   const [elements, setElements] = useState<CanvasElement[]>(startElements)
   const [history, setHistory] = useState<CanvasElement[][]>([startElements])
@@ -222,6 +231,7 @@ export default function FullscreenStudioPage({
   const [showGrid, setShowGrid] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const [hasDismissedGuide, setHasDismissedGuide] = useState(false)
   const [isCompactLandscape, setIsCompactLandscape] = useState(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(max-height: 540px) and (orientation: landscape)').matches
@@ -1808,6 +1818,45 @@ export default function FullscreenStudioPage({
             <div className="md:hidden absolute top-2 z-30 px-3.5 py-1 rounded-full bg-[#162A4C] text-white text-[11px] font-bold shadow-md">
               {toast}
             </div>
+          )}
+
+          {/* Small Directional Onboarding Guide Arrow -> disappears the moment client starts editing! */}
+          {elements.length === 0 && !mobileSheet && !hasDismissedGuide && (
+            <>
+              {/* Desktop & Mobile Landscape: Arrow pointing LEFT toward Backdrop / Elemen Panel */}
+              <div
+                className={`${
+                  isCompactLandscape ? 'flex' : 'hidden lg:flex'
+                } absolute left-3 sm:left-4 top-6 z-40 items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#162A4C] text-white text-xs font-bold shadow-xl border border-white/15 animate-bounce`}
+              >
+                <span className="text-base leading-none text-[#F2B3BD]">←</span>
+                <span>Pilih Backdrop, Balon &amp; Properti di sini</span>
+                <button
+                  type="button"
+                  onClick={() => setHasDismissedGuide(true)}
+                  aria-label="Tutup bantuan"
+                  className="ml-1 w-5 h-5 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+
+              {/* Mobile Portrait: Arrow pointing DOWN straight to "Tempel Elemen" Backdrop button */}
+              {!isCompactLandscape && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHasDismissedGuide(true)
+                    setActiveCategory('Backdrop')
+                    setMobileSheet('elemen')
+                  }}
+                  className="lg:hidden absolute bottom-2 left-3 z-40 flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[#162A4C] text-white text-[11px] font-bold shadow-xl border border-white/15 animate-bounce cursor-pointer"
+                >
+                  <span>Mulai di sini! Pilih Backdrop</span>
+                  <span className="text-sm leading-none text-[#F2B3BD]">↓</span>
+                </button>
+              )}
+            </>
           )}
 
           {/* Pinch-to-Zoom & 2-Finger Pan Canvas Viewport */}
