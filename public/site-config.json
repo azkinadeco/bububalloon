@@ -1398,5 +1398,8 @@
       ]
     }
   ],
-  "clientTokens": []
+  "clientTokens": [
+    "BUBU-ME22",
+    "BUBU-VIP"
+  ]
 }
